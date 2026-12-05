@@ -43,6 +43,9 @@
   #interim { color: var(--sub); min-height: 1.4em; font-style: italic; }
   .hint { color: var(--sub); font-size: .85rem; line-height: 1.6; margin: 0; }
   #warn { display: none; border-color: var(--accent); }
+  #tapStart { position: fixed; inset: 0; width: 100%; height: 100%; border: none; border-radius: 0; background: var(--accent); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; z-index: 10; }
+  #tapStart[hidden] { display: none; }
+  #tapStart .big { font-size: 1.5rem; font-weight: 700; }
   #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
   #toast.show { opacity: 1; }
 </style>
@@ -98,6 +101,10 @@
   <p class="hint">データはこの端末のブラウザ内にだけ保存されます（他の端末とは共有されません）。</p>
 </main>
 <div id="toast" role="status"></div>
+<button id="tapStart" hidden>
+  <span class="big">● タップして文字起こしを開始</span>
+  <span id="tapStartMode"></span>
+</button>
 
 <script>
 (() => {
@@ -316,12 +323,29 @@
 
   if (!SR) {
     $('warn').style.display = 'grid';
-    $('warnText').textContent = 'このブラウザは音声認識に対応していません。iPhone は Safari、Mac は Safari か Chrome で開いてください。ファイルの読み込みと議事録の作成は使えます。';
+    $('warnText').textContent = navigator.standalone
+      ? 'ホーム画面から開いたアプリでは音声認識が使えません。Safari で開くか、「ショートカット」アプリから起動してください。'
+      : 'このブラウザは音声認識に対応していません。iPhone は Safari、Mac は Safari か Chrome で開いてください。ファイルの読み込みと議事録の作成は使えます。';
     $('recBtn').disabled = true;
   }
   window.addEventListener('beforeunload', () => { if (recording) stopRec(); });
 
   meetings.length ? open(meetings[0].id) : newMeeting();
+
+  // ---------- quick start (?start=inperson|online) ----------
+  // iOS は音声認識の開始に「タップ」が必須のため、全画面ボタン 1 タップで開始する
+  const startMode = new URLSearchParams(location.search).get('start');
+  if (MODES[startMode]) {
+    history.replaceState(null, '', location.pathname); // 再読み込みで会議が増えないように
+    const blank = !current.transcript && !current.title && !current.notes && !current.minutes;
+    if (!blank) newMeeting();
+    current.mode = startMode; applyMode(startMode); persist();
+    if (SR) {
+      $('tapStartMode').textContent = startMode === 'online' ? 'オンライン（AirPods）' : '対面（iPhone）— AirPods は外してください';
+      $('tapStart').hidden = false;
+      $('tapStart').addEventListener('click', () => { $('tapStart').hidden = true; startRec(); }, { once: true });
+    }
+  }
 })();
 </script>
 </body>
