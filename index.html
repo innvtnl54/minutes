@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="議事録">
+<meta name="theme-color" content="#1f2a24">
+<title>議事録</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1f2a24; --sub: #6b716c; --line: #e2ded5;
+    --accent: #c2462e; --ok: #2f6b4f;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151816; --card: #1e2220; --ink: #eceae4; --sub: #9aa19c; --line: #2e3430; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width: 820px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+  header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 1.15rem; margin: 0 auto 0 0; letter-spacing: .02em; }
+  select, input, textarea, button { font: inherit; color: inherit; }
+  select, input[type=text] { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; min-height: 44px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
+  .card h2 { font-size: .95rem; margin: 0; color: var(--sub); font-weight: 600; }
+  textarea { width: 100%; min-height: 180px; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 10px; line-height: 1.6; resize: vertical; }
+  button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  button:active { transform: scale(.98); }
+  button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #recBtn { width: 100%; min-height: 64px; font-size: 1.1rem; font-weight: 700; background: var(--accent); color: #fff; border: none; }
+  #recBtn.on { background: var(--ink); color: var(--bg); }
+  .status { display: flex; justify-content: space-between; color: var(--sub); font-variant-numeric: tabular-nums; font-size: .9rem; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--sub); margin-right: 6px; vertical-align: middle; }
+  .on-air .dot { background: var(--accent); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .modes label { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: .95rem; }
+  .modes label:has(input:checked) { border-color: var(--ink); background: var(--ink); color: var(--bg); font-weight: 600; }
+  .modes input { position: absolute; opacity: 0; }
+  #interim { color: var(--sub); min-height: 1.4em; font-style: italic; }
+  .hint { color: var(--sub); font-size: .85rem; line-height: 1.6; margin: 0; }
+  #warn { display: none; border-color: var(--accent); }
+  #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>議事録</h1>
+    <select id="meetingSelect" aria-label="会議を選ぶ"></select>
+    <button id="newBtn">＋ 新しい会議</button>
+  </header>
+
+  <div class="card" id="warn"><p class="hint" id="warnText"></p></div>
+
+  <section class="card">
+    <input type="text" id="title" aria-label="会議名" placeholder="会議名（例：定例 12/5）">
+    <div class="modes" role="radiogroup" aria-label="会議の種類">
+      <label><input type="radio" name="mode" value="inperson" checked> 対面（iPhone）</label>
+      <label><input type="radio" name="mode" value="online"> オンライン（AirPods）</label>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <button id="recBtn">● 文字起こしを開始</button>
+    <div class="status" id="status"><span><span class="dot"></span><span id="stateText">停止中</span></span><span id="timer">00:00</span></div>
+    <div id="interim" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>文字起こし（直接修正できます）</h2>
+    <textarea id="transcript" placeholder="開始を押して話すと、ここに文字が入ります"></textarea>
+    <div class="row">
+      <label><button type="button" id="importBtn">文字起こしファイルを読み込む</button></label>
+      <input type="file" id="importFile" accept=".txt,.vtt,.srt,.md,text/plain" hidden>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>メモ（参加者・補足など）</h2>
+    <textarea id="notes" style="min-height:80px" placeholder="参加者：〇〇、△△ ／ 補足など"></textarea>
+  </section>
+
+  <section class="card">
+    <h2>議事録</h2>
+    <button class="primary" id="claudeBtn">Claude で議事録を作る</button>
+    <p class="hint">押すと、文字起こしと指示文がコピーされて Claude が開きます。入力欄に貼り付けて送信し、できた議事録を下に貼り付けて保存してください。</p>
+    <textarea id="minutes" placeholder="Claude が作った議事録をここに貼り付け"></textarea>
+    <div class="row">
+      <button id="shareBtn">共有</button>
+      <button id="downloadBtn">Markdown で保存</button>
+      <button id="deleteBtn">この会議を削除</button>
+    </div>
+  </section>
+
+  <p class="hint">データはこの端末のブラウザ内にだけ保存されます（他の端末とは共有されません）。</p>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+(() => {
+  const KEY = 'minutes.v1';
+  const $ = (id) => document.getElementById(id);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  const PROMPT = `以下の会議の文字起こしとメモから、次の形式で日本語の議事録を作成してください。
+
+# 議事録：（会議名）
+- 日時：
+- 参加者：（メモや発言から分かる範囲で）
+
+## 要約
+（3〜5行）
+
+## 決定事項
+-
+
+## ToDo
+| 内容 | 担当 | 期限 |
+|---|---|---|
+
+## 次回への持ち越し・未決事項
+-
+
+ルール：
+- 文字起こしにない内容は推測で書かない。不明な点は「要確認」と書く
+- 音声認識の誤変換は文脈から自然に直す。言い間違い・相づち・雑談は省く
+- 数字・固有名詞・日付は正確に残す`;
+
+  // ---------- mode ----------
+  const MODES = {
+    inperson: {
+      hint: 'iPhone を机の中央に置いてください。AirPods は外すか接続を切ってください（つながっていると AirPods のマイクが使われ、周りの人の声を拾えません）。',
+      prompt: 'この会議は対面で、iPhone 1台で部屋全体の声を文字起こししています。話者は区別されていないため、発言者は文脈から分かる範囲で推定してください。',
+    },
+    online: {
+      hint: 'AirPods で自分の発言を文字起こしします。相手の発言は入らないため、会議の後に Zoom・Meet・Teams の文字起こしファイルを「読み込む」で追加してください。',
+      prompt: 'この会議はオンラインです。「自分:」で始まる行は AirPods で録った自分（議事録の作成者）の発言、それ以外の行は会議ツールの文字起こしです。両方を時系列で突き合わせてまとめてください。',
+    },
+  };
+  const getMode = () => document.querySelector('input[name=mode]:checked').value;
+  function applyMode(mode) {
+    document.querySelector(`input[name=mode][value=${mode}]`).checked = true;
+    $('modeHint').textContent = MODES[mode].hint;
+  }
+  document.querySelectorAll('input[name=mode]').forEach((el) => el.addEventListener('change', () => {
+    current.mode = getMode(); applyMode(current.mode); persist();
+  }));
+
+  // ---------- storage ----------
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
+  let meetings = load();
+  let current = null;
+  const persist = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(meetings)); }
+    catch { toast('保存できませんでした（端末の空き容量を確認してください）'); }
+  };
+  const fmtDate = (t) => new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  function newMeeting() {
+    const m = { id: String(Date.now()), mode: current ? current.mode || 'inperson' : 'inperson', title: '', createdAt: Date.now(), elapsedMs: 0, transcript: '', notes: '', minutes: '' };
+    meetings.unshift(m); persist(); open(m.id);
+  }
+  function open(id) {
+    if (recording) stopRec();
+    current = meetings.find((m) => m.id === id) || meetings[0];
+    $('title').value = current.title; $('transcript').value = current.transcript;
+    $('notes').value = current.notes; $('minutes').value = current.minutes;
+    applyMode(current.mode || 'inperson');
+    elapsedBase = current.elapsedMs || 0; renderTimer(elapsedBase); renderList();
+  }
+  function renderList() {
+    $('meetingSelect').innerHTML = meetings.map((m) =>
+      `<option value="${m.id}" ${m.id === current.id ? 'selected' : ''}>${escapeHtml(m.title || '無題')}（${fmtDate(m.createdAt)}）</option>`).join('');
+  }
+  const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let saveTimer;
+  function saveFields() {
+    current.title = $('title').value; current.transcript = $('transcript').value;
+    current.notes = $('notes').value; current.minutes = $('minutes').value;
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => { persist(); renderList(); }, 400);
+  }
+  ['title', 'transcript', 'notes', 'minutes'].forEach((id) => $(id).addEventListener('input', saveFields));
+
+  // ---------- recognition ----------
+  let rec = null, recording = false, startedAt = 0, elapsedBase = 0, tick = null, wakeLock = null, pendingInterim = '';
+  const elapsed = () => elapsedBase + (recording ? Date.now() - startedAt : 0);
+  const mmss = (ms) => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600);
+    const p = (n) => String(n).padStart(2, '0'); return (h ? h + ':' : '') + p(Math.floor(s / 60) % 60) + ':' + p(s % 60); };
+  const renderTimer = (ms) => { $('timer').textContent = mmss(ms); };
+
+  function appendSegment(text) {
+    text = text.trim(); if (!text) return;
+    const ta = $('transcript');
+    const sep = ta.value && !ta.value.endsWith('\n') ? '\n' : '';
+    const who = getMode() === 'online' ? '自分: ' : '';
+    ta.value += `${sep}[${mmss(elapsed())}] ${who}${text}\n`;
+    ta.scrollTop = ta.scrollHeight; saveFields();
+  }
+
+  function createRec() {
+    const r = new SR();
+    r.lang = 'ja-JP'; r.continuous = true; r.interimResults = true;
+    r.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) appendSegment(res[0].transcript); else interim += res[0].transcript;
+      }
+      pendingInterim = interim; $('interim').textContent = interim;
+    };
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        stopRec(); toast('マイク（音声認識）の使用を許可してください');
+      } else if (e.error === 'network') {
+        toast('通信が不安定です。自動で再開します');
+      }
+    };
+    // iOS Safari などは一定時間で認識が止まるため、録音中は自動で再開する
+    r.onend = () => {
+      if (pendingInterim) { appendSegment(pendingInterim); pendingInterim = ''; $('interim').textContent = ''; }
+      if (recording) setTimeout(() => { if (recording) { try { rec = createRec(); rec.start(); } catch {} } }, 300);
+    };
+    return r;
+  }
+
+  async function startRec() {
+    if (!SR) { toast('このブラウザは音声認識に対応していません'); return; }
+    recording = true; startedAt = Date.now();
+    rec = createRec();
+    try { rec.start(); } catch { recording = false; toast('開始できませんでした'); return; }
+    tick = setInterval(() => renderTimer(elapsed()), 500);
+    renderRecUi();
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  function stopRec() {
+    if (!recording) return;
+    elapsedBase = elapsed(); recording = false;
+    clearInterval(tick); renderTimer(elapsedBase);
+    try { rec && rec.stop(); } catch {}
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    current.elapsedMs = elapsedBase; persist(); renderRecUi();
+  }
+  function renderRecUi() {
+    $('recBtn').textContent = recording ? '■ 一時停止' : (elapsedBase ? '● 続きを文字起こし' : '● 文字起こしを開始');
+    $('recBtn').classList.toggle('on', recording);
+    $('status').classList.toggle('on-air', recording);
+    $('stateText').textContent = recording ? '文字起こし中' : '停止中';
+  }
+  $('recBtn').addEventListener('click', () => (recording ? stopRec() : startRec()));
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible' && recording && !wakeLock && 'wakeLock' in navigator) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+    }
+  });
+
+  // ---------- import ----------
+  $('importBtn').addEventListener('click', () => $('importFile').click());
+  $('importFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const raw = await f.text();
+    const cleaned = raw.split(/\r?\n/).filter((l) => !/^WEBVTT/.test(l) && !/^\d+$/.test(l.trim()) && !l.includes('-->')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const ta = $('transcript');
+    ta.value += (ta.value ? '\n' : '') + cleaned + '\n';
+    if (!$('title').value) $('title').value = f.name.replace(/\.[^.]+$/, '');
+    saveFields(); e.target.value = ''; toast('読み込みました');
+  });
+
+  // ---------- Claude / export ----------
+  const buildPrompt = () => `${PROMPT}\n- ${MODES[getMode()].prompt}\n\n会議名：${$('title').value || '（未入力）'}\n日時：${fmtDate(current.createdAt)}\n\n【メモ】\n${$('notes').value || 'なし'}\n\n【文字起こし】\n${$('transcript').value}`;
+  $('claudeBtn').addEventListener('click', () => {
+    if (!$('transcript').value.trim()) { toast('文字起こしがまだありません'); return; }
+    const text = buildPrompt();
+    const copied = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject();
+    window.open('https://claude.ai/new', '_blank'); // ポップアップブロックを避けるため、クリック直後に開く
+    copied.then(() => toast('コピーしました。Claude の入力欄に貼り付けて送信してください'))
+          .catch(() => toast('コピーできませんでした。文字起こしを手動でコピーしてください'));
+  });
+
+  const markdown = () => {
+    const parts = [`# ${$('title').value || '無題の会議'}`, `日時：${fmtDate(current.createdAt)}`];
+    if ($('minutes').value.trim()) parts.push('', $('minutes').value.trim());
+    if ($('notes').value.trim()) parts.push('', '## メモ', $('notes').value.trim());
+    parts.push('', '## 文字起こし', $('transcript').value.trim());
+    return parts.join('\n') + '\n';
+  };
+  const fileName = () => `${($('title').value || '議事録').replace(/[\\/:*?"<>|]/g, '_')}.md`;
+  $('downloadBtn').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([markdown()], { type: 'text/markdown' }));
+    a.download = fileName(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('shareBtn').addEventListener('click', async () => {
+    const text = $('minutes').value.trim() || markdown();
+    if (navigator.share) {
+      try { await navigator.share({ title: $('title').value || '議事録', text }); } catch {}
+    } else {
+      try { await navigator.clipboard.writeText(text); toast('共有機能がないため、コピーしました'); } catch { toast('共有できませんでした'); }
+    }
+  });
+  $('deleteBtn').addEventListener('click', () => {
+    if (!confirm('この会議を削除しますか？（元に戻せません）')) return;
+    if (recording) stopRec();
+    meetings = meetings.filter((m) => m.id !== current.id); persist();
+    meetings.length ? open(meetings[0].id) : newMeeting();
+  });
+
+  $('newBtn').addEventListener('click', newMeeting);
+  $('meetingSelect').addEventListener('change', (e) => open(e.target.value));
+
+  // ---------- misc ----------
+  let toastTimer;
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3500); }
+
+  if (!SR) {
+    $('warn').style.display = 'grid';
+    $('warnText').textContent = 'このブラウザは音声認識に対応していません。iPhone は Safari、Mac は Safari か Chrome で開いてください。ファイルの読み込みと議事録の作成は使えます。';
+    $('recBtn').disabled = true;
+  }
+  window.addEventListener('beforeunload', () => { if (recording) stopRec(); });
+
+  meetings.length ? open(meetings[0].id) : newMeeting();
+})();
+</script>
+</body>
+</html>
